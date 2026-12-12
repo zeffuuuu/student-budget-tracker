@@ -24,6 +24,7 @@ class _AddEditTransactionScreenState extends State<AddEditTransactionScreen> {
   late bool _isExpense;
   late String _category;
   late DateTime _date;
+  bool _busy = false;
 
   bool get _editing => widget.existing != null;
   List<CategoryInfo> get _categories =>
@@ -76,8 +77,10 @@ class _AddEditTransactionScreenState extends State<AddEditTransactionScreen> {
     }
     if (!mounted) return;
 
+    setState(() => _busy = true);
     final tx = Transaction(
-      id: widget.existing?.id ?? state.newId(),
+      id: widget.existing?.id,
+      accountId: state.accountId,
       title: _titleCtrl.text.trim(),
       category: _category,
       amount: amount,
@@ -86,11 +89,11 @@ class _AddEditTransactionScreenState extends State<AddEditTransactionScreen> {
       note: _noteCtrl.text.trim(),
     );
     if (_editing) {
-      state.update(tx);
+      await state.update(tx);
     } else {
-      state.add(tx);
+      await state.add(tx);
     }
-    Navigator.pop(context);
+    if (mounted) Navigator.pop(context);
   }
 
   Future<bool?> _showImpulseDialog(ImpulseWarning w) {
@@ -124,8 +127,8 @@ class _AddEditTransactionScreenState extends State<AddEditTransactionScreen> {
       ),
     );
     if (ok == true && mounted) {
-      AppState.instance.delete(widget.existing!.id);
-      Navigator.pop(context);
+      await AppState.instance.delete(widget.existing!.id!);
+      if (mounted) Navigator.pop(context);
     }
   }
 
@@ -192,7 +195,7 @@ class _AddEditTransactionScreenState extends State<AddEditTransactionScreen> {
                             avatar: Icon(c.icon, size: 18, color: c.color),
                             label: Text(c.name),
                             selected: _category == c.name,
-                            selectedColor: AppColors.primary.withAlpha(50),
+                            selectedColor: AppColors.primarySoft,
                             onSelected: (_) => setState(() => _category = c.name),
                           ))
                       .toList(),
@@ -216,8 +219,12 @@ class _AddEditTransactionScreenState extends State<AddEditTransactionScreen> {
                 ),
                 const SizedBox(height: 28),
                 ElevatedButton(
-                  onPressed: _save,
-                  child: Text(_editing ? 'Save Changes' : 'Add Transaction'),
+                  onPressed: _busy ? null : _save,
+                  child: _busy
+                      ? const SizedBox(
+                          height: 20, width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Text(_editing ? 'Save Changes' : 'Add Transaction'),
                 ),
               ],
             ),

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/app_state.dart';
 import '../theme.dart';
 import '../utils/validators.dart';
-import 'main_shell.dart';
+import 'app_loading_gate.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -17,30 +17,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
+  bool _busy = false;
   String? _error;
 
-  void _register() {
+  Future<void> _register() async {
     setState(() => _error = null);
     if (!_formKey.currentState!.validate()) return;
-    final s = AppState.instance;
+    setState(() => _busy = true);
     final name = _nameCtrl.text.trim();
-    final err = s.register(
-        name: name, email: _emailCtrl.text, password: _passCtrl.text);
-    if (err != null) {
-      setState(() => _error = err);
-      return;
+    try {
+      await AppState.instance.register(
+          name: name, email: _emailCtrl.text, password: _passCtrl.text);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const AppLoadingGate()),
+        (route) => false,
+      );
+      messenger.showSnackBar(
+        SnackBar(content: Text('Welcome, $name! Your account is ready.')),
+      );
+    } on AuthException catch (e) {
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    s.login(_emailCtrl.text, _passCtrl.text);
-    final messenger = ScaffoldMessenger.of(context);
-    // Go straight into the app. The new account has no data yet.
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => const MainShell()),
-      (route) => false,
-    );
-    messenger.showSnackBar(
-      SnackBar(content: Text('Welcome, $name! Your account is ready.')),
-    );
   }
 
   @override
@@ -101,7 +103,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       style: const TextStyle(color: AppColors.expense)),
                 ],
                 const SizedBox(height: 24),
-                ElevatedButton(onPressed: _register, child: const Text('Register')),
+                ElevatedButton(
+                  onPressed: _busy ? null : _register,
+                  child: _busy
+                      ? const SizedBox(
+                          height: 20, width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Text('Register'),
+                ),
               ],
             ),
           ),

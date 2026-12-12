@@ -24,13 +24,6 @@ const List<CategoryInfo> incomeCategories = [
   CategoryInfo('Other income', Icons.savings, Color(0xFF8BA888)),
 ];
 
-CategoryInfo categoryByName(String name) {
-  for (final c in [...expenseCategories, ...incomeCategories, ...commitmentTypes]) {
-    if (c.name == name) return c;
-  }
-  return expenseCategories.last;
-}
-
 /// Types of monthly commitment the user can pick.
 const List<CategoryInfo> commitmentTypes = [
   CategoryInfo('Rent', Icons.home, Color(0xFF005ABB)),
@@ -41,6 +34,13 @@ const List<CategoryInfo> commitmentTypes = [
   CategoryInfo('Subscription', Icons.subscriptions, Color(0xFF4F9DDE)),
   CategoryInfo('Other', Icons.more_horiz, Color(0xFF90A4AE)),
 ];
+
+CategoryInfo categoryByName(String name) {
+  for (final c in [...expenseCategories, ...incomeCategories, ...commitmentTypes]) {
+    if (c.name == name) return c;
+  }
+  return expenseCategories.last;
+}
 
 CategoryInfo commitmentTypeByName(String name) {
   for (final c in commitmentTypes) {

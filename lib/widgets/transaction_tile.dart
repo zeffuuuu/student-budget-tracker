@@ -44,8 +44,10 @@ class TransactionTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 2),
-                    Text('${t.category}  •  ${formatDate(t.date)}${t.commitmentId != null ? '  •  Auto' : ''}',
-                        style: const TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                    Text(
+                      '${t.category}  •  ${formatDate(t.date)}${t.commitmentId != null ? '  •  Auto' : ''}',
+                      style: const TextStyle(fontSize: 13, color: AppColors.textMuted),
+                    ),
                   ],
                 ),
               ),

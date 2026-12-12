@@ -1,19 +1,8 @@
 import 'package:flutter/foundation.dart';
+import '../models/account.dart';
 import '../models/commitment.dart';
 import '../models/transaction.dart';
-
-/// One registered user. A NEW account always starts completely empty.
-class Account {
-  final String name;
-  final String email;
-  final String password;
-  double dailyLimit = 50; // impulse alert threshold
-  bool alertEnabled = true;
-  final List<Transaction> transactions = []; // only what the user keyed in
-  final List<Commitment> commitments = [];
-
-  Account({required this.name, required this.email, required this.password});
-}
+import 'database_helper.dart';
 
 /// Returned when an expense would push the day's spending over the limit.
 class ImpulseWarning {
@@ -26,92 +15,116 @@ class ImpulseWarning {
   bool get singleOver => amount > limit;
 }
 
-/// In-memory app data (lives while the app is open).
+/// Thrown by register()/login() with a message meant for the user.
+class AuthException implements Exception {
+  final String message;
+  AuthException(this.message);
+}
+
+/// App-wide state. Every write goes through DatabaseHelper, so data
+/// survives closing and reopening the app. Reads are cached in memory
+/// after the initial load (in AppLoadingGate) so the rest of the app can
+/// keep using simple synchronous getters with ListenableBuilder, exactly
+/// like Practical 1 - only now backed by a real SQLite database instead
+/// of a value that lived only in RAM.
 class AppState extends ChangeNotifier {
   AppState._();
   static final AppState instance = AppState._();
 
-  final Map<String, Account> _accounts = {};
-  Account? _current;
-  final Account _empty = Account(name: '', email: '', password: '');
-  int _idCounter = 0;
+  final _db = DatabaseHelper.instance;
 
-  Account get _a => _current ?? _empty;
+  Account? _account;
+  List<Transaction> _transactions = [];
+  List<Commitment> _commitments = [];
 
-  String newId() => 'id${_idCounter++}';
-  String _key(String email) => email.trim().toLowerCase();
+  bool get isLoggedIn => _account != null;
+  String get userName => _account?.name ?? '';
+  String get userEmail => _account?.email ?? '';
+  int get accountId => _account!.id!;
 
-  // ---- accounts ----
-  bool get isLoggedIn => _current != null;
-  String get userName => _a.name;
-  String get userEmail => _a.email;
+  // ---- accounts (async: these hit the database) ----
 
-  /// Returns an error message, or null when the account was created.
-  String? register(
-      {required String name, required String email, required String password}) {
-    final k = _key(email);
-    if (_accounts.containsKey(k)) {
-      return 'An account with this email already exists';
+  /// Creates the account row. Throws AuthException if the email is taken.
+  Future<void> register(
+      {required String name,
+      required String email,
+      required String password}) async {
+    final existing = await _db.getAccountByEmail(email);
+    if (existing != null) {
+      throw AuthException('An account with this email already exists');
     }
-    _accounts[k] =
-        Account(name: name.trim(), email: email.trim(), password: password);
-    return null;
+    final account = Account(name: name.trim(), email: email.trim(), password: password);
+    final id = await _db.insertAccount(account);
+    _account = account.copyWith(id: id);
+    _transactions = [];
+    _commitments = [];
   }
 
-  /// Returns an error message, or null on success.
-  String? login(String email, String password) {
-    final acc = _accounts[_key(email)];
-    if (acc == null) {
-      return 'No account found for this email. Please register first.';
+  /// Looks the account up and loads its transactions and commitments.
+  /// Throws AuthException on a bad email/password.
+  Future<void> login(String email, String password) async {
+    final account = await _db.getAccountByEmail(email);
+    if (account == null) {
+      throw AuthException('No account found for this email. Please register first.');
     }
-    if (acc.password != password) return 'Incorrect password';
-    _current = acc;
-    notifyListeners();
-    return null;
+    if (account.password != password) {
+      throw AuthException('Incorrect password');
+    }
+    _account = account;
+  }
+
+  /// Reads this account's transactions and commitments back from the
+  /// database. Called from AppLoadingGate via a FutureBuilder, right after
+  /// login/register, so the loading/error/empty/data states are all driven
+  /// by a real query against the database rather than memory that was
+  /// never written to disk.
+  Future<void> loadAccountData() async {
+    await _syncCommitmentTransactions();
+    await _reload();
   }
 
   void logout() {
-    _current = null;
+    _account = null;
+    _transactions = [];
+    _commitments = [];
     notifyListeners();
   }
 
-  // ---- impulse alert settings ----
-  double get dailyLimit => _a.dailyLimit;
-  bool get alertEnabled => _a.alertEnabled;
-
-  void setDailyLimit(double v) {
-    _a.dailyLimit = v;
+  /// Re-reads this account's transactions and commitments from the
+  /// database into memory, then notifies listeners.
+  Future<void> _reload() async {
+    final id = _account!.id!;
+    _transactions = await _db.getTransactions(id);
+    _commitments = await _db.getCommitments(id);
     notifyListeners();
   }
 
-  void setAlertEnabled(bool v) {
-    _a.alertEnabled = v;
-    notifyListeners();
-  }
-
-  // ---- transactions ----
-
-  /// Expense entries generated automatically from monthly commitments:
-  /// one per active month, dated on the 1st of that month, from the month the
-  /// commitment starts up to the current month.
-  List<Transaction> _commitmentEntries() {
+  /// For every active commitment, makes sure this month (and any earlier
+  /// month back to its start that was missed) has a real transaction row.
+  /// Called once at login so rent/bills "just appear" without the user
+  /// keying them in, while still being ordinary stored rows.
+  Future<void> _syncCommitmentTransactions() async {
+    final accountId = _account!.id!;
+    final commitments = await _db.getCommitments(accountId);
     final now = DateTime.now();
-    final out = <Transaction>[];
-    for (final c in _a.commitments) {
+    for (final c in commitments) {
       var y = c.start.year;
       var m = c.start.month;
       while (y < now.year || (y == now.year && m <= now.month)) {
         if (c.isActiveIn(y, m)) {
-          out.add(Transaction(
-            id: 'c-${c.id}-$y-$m',
-            title: c.name,
-            category: c.type,
-            amount: c.amount,
-            date: DateTime(y, m, 1),
-            isExpense: true,
-            note: 'Monthly commitment',
-            commitmentId: c.id,
-          ));
+          final already = await _db.hasCommitmentEntry(c.id!, y, m);
+          if (!already) {
+            await _db.insertTransaction(Transaction(
+              accountId: accountId,
+              title: c.name,
+              category: c.type,
+              amount: c.amount,
+              date: DateTime(y, m, 1),
+              isExpense: true,
+              note: 'Monthly commitment',
+              commitmentId: c.id,
+            ));
+          }
         }
         m++;
         if (m > 12) {
@@ -120,24 +133,32 @@ class AppState extends ChangeNotifier {
         }
       }
     }
-    return out;
   }
 
-  /// Everything the user has spent or earned: keyed-in transactions
-  /// PLUS the automatic monthly-commitment expenses. Newest first.
-  List<Transaction> get transactions {
-    final list = <Transaction>[..._a.transactions, ..._commitmentEntries()];
-    list.sort((a, b) => b.date.compareTo(a.date));
-    return list;
+  // ---- impulse alert settings ----
+  double get dailyLimit => _account?.dailyLimit ?? 50;
+  bool get alertEnabled => _account?.alertEnabled ?? true;
+
+  Future<void> setDailyLimit(double v) async {
+    _account = _account!.copyWith(dailyLimit: v);
+    notifyListeners();
+    await _db.updateAccountSettings(_account!);
   }
 
-  double get totalIncome => transactions
-      .where((t) => !t.isExpense)
-      .fold(0.0, (s, t) => s + t.amount);
+  Future<void> setAlertEnabled(bool v) async {
+    _account = _account!.copyWith(alertEnabled: v);
+    notifyListeners();
+    await _db.updateAccountSettings(_account!);
+  }
 
-  double get totalExpense => transactions
-      .where((t) => t.isExpense)
-      .fold(0.0, (s, t) => s + t.amount);
+  // ---- transactions ----
+  List<Transaction> get transactions => List<Transaction>.of(_transactions);
+
+  double get totalIncome =>
+      _transactions.where((t) => !t.isExpense).fold(0.0, (s, t) => s + t.amount);
+
+  double get totalExpense =>
+      _transactions.where((t) => t.isExpense).fold(0.0, (s, t) => s + t.amount);
 
   double get balance => totalIncome - totalExpense;
 
@@ -149,10 +170,13 @@ class AppState extends ChangeNotifier {
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
-  /// This month's spending by category (includes automatic commitments).
+  double get monthExpense => _transactions
+      .where((t) => t.isExpense && _isThisMonth(t.date))
+      .fold(0.0, (s, t) => s + t.amount);
+
   Map<String, double> get monthExpenseByCategory {
     final map = <String, double>{};
-    for (final t in transactions) {
+    for (final t in _transactions) {
       if (t.isExpense && _isThisMonth(t.date)) {
         map[t.category] = (map[t.category] ?? 0) + t.amount;
       }
@@ -160,27 +184,34 @@ class AppState extends ChangeNotifier {
     return map;
   }
 
-  void add(Transaction t) {
-    _a.transactions.add(t);
+  Future<void> add(Transaction t) async {
+    final id = await _db.insertTransaction(t);
+    _transactions = [t.copyWith(id: id), ..._transactions];
     notifyListeners();
   }
 
-  void update(Transaction t) {
-    final i = _a.transactions.indexWhere((x) => x.id == t.id);
+  Future<void> update(Transaction t) async {
+    await _db.updateTransaction(t);
+    final i = _transactions.indexWhere((x) => x.id == t.id);
     if (i != -1) {
-      _a.transactions[i] = t;
+      _transactions = List.of(_transactions)..[i] = t;
       notifyListeners();
     }
   }
 
-  void delete(String id) {
-    _a.transactions.removeWhere((t) => t.id == id);
+  Future<void> delete(int id) async {
+    await _db.deleteTransaction(id);
+    _transactions = _transactions.where((t) => t.id != id).toList();
     notifyListeners();
   }
 
   // ---- impulsive purchase alert (only counts what the user keyed in) ----
-  double expenseOnDay(DateTime day, {String? excludeId}) => _a.transactions
-      .where((t) => t.isExpense && t.id != excludeId && _sameDay(t.date, day))
+  double expenseOnDay(DateTime day, {int? excludeId}) => _transactions
+      .where((t) =>
+          t.isExpense &&
+          t.commitmentId == null &&
+          t.id != excludeId &&
+          _sameDay(t.date, day))
       .fold(0.0, (s, t) => s + t.amount);
 
   double get todayExpense => expenseOnDay(DateTime.now());
@@ -189,7 +220,7 @@ class AppState extends ChangeNotifier {
       alertEnabled && dailyLimit > 0 && todayExpense > dailyLimit;
 
   ImpulseWarning? checkImpulse(
-      {required double amount, required DateTime date, String? excludeId}) {
+      {required double amount, required DateTime date, int? excludeId}) {
     if (!alertEnabled || dailyLimit <= 0) return null;
     final total = expenseOnDay(date, excludeId: excludeId) + amount;
     if (total > dailyLimit) {
@@ -199,31 +230,41 @@ class AppState extends ChangeNotifier {
   }
 
   // ---- monthly commitments ----
-  List<Commitment> get commitments => List<Commitment>.of(_a.commitments);
+  List<Commitment> get commitments => List<Commitment>.of(_commitments);
 
   List<Commitment> get activeCommitments {
     final n = DateTime.now();
-    return _a.commitments.where((c) => c.isActiveIn(n.year, n.month)).toList();
+    return _commitments.where((c) => c.isActiveIn(n.year, n.month)).toList();
   }
 
   double get monthCommitments =>
       activeCommitments.fold(0.0, (s, c) => s + c.amount);
 
-  void addCommitment(Commitment c) {
-    _a.commitments.add(c);
+  Future<void> addCommitment(Commitment c) async {
+    final id = await _db.insertCommitment(c);
+    _commitments = [c.copyWith(id: id), ..._commitments];
+    // A commitment active this month should show up as spending straight
+    // away, so run the sync and reload transactions.
+    await _syncCommitmentTransactions();
+    _transactions = await _db.getTransactions(_account!.id!);
     notifyListeners();
   }
 
-  void updateCommitment(Commitment c) {
-    final i = _a.commitments.indexWhere((x) => x.id == c.id);
+  Future<void> updateCommitment(Commitment c) async {
+    await _db.updateCommitment(c);
+    final i = _commitments.indexWhere((x) => x.id == c.id);
     if (i != -1) {
-      _a.commitments[i] = c;
-      notifyListeners();
+      _commitments = List.of(_commitments)..[i] = c;
     }
+    await _syncCommitmentTransactions();
+    _transactions = await _db.getTransactions(_account!.id!);
+    notifyListeners();
   }
 
-  void deleteCommitment(String id) {
-    _a.commitments.removeWhere((c) => c.id == id);
+  Future<void> deleteCommitment(int id) async {
+    await _db.deleteCommitment(id);
+    _commitments = _commitments.where((c) => c.id != id).toList();
+    _transactions = _transactions.where((t) => t.commitmentId != id).toList();
     notifyListeners();
   }
 }

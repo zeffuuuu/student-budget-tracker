@@ -1,11 +1,13 @@
 import '../utils/format.dart';
 
 /// A fixed monthly payment (rent, utilities, bills, PayLater...).
-/// It is added to the user's spending automatically every month while it is
-/// active. [months] = how many months it lasts (the user can type months or
-/// years, years are stored as months). null = forever.
+/// Stored in the `commitments` table, with accountId pointing back at the
+/// account it belongs to. [months] = how many months it lasts (the user
+/// types months or years; years are converted to months before saving).
+/// null = forever.
 class Commitment {
-  final String id;
+  final int? id;
+  final int accountId;
   final String name;
   final String type;
   final double amount;
@@ -13,13 +15,48 @@ class Commitment {
   final int? months;
 
   const Commitment({
-    required this.id,
+    this.id,
+    required this.accountId,
     required this.name,
     required this.type,
     required this.amount,
     required this.start,
     required this.months,
   });
+
+  Commitment copyWith({int? id}) => Commitment(
+        id: id ?? this.id,
+        accountId: accountId,
+        name: name,
+        type: type,
+        amount: amount,
+        start: start,
+        months: months,
+      );
+
+  Map<String, Object?> toMap() {
+    return {
+      'id': id,
+      'account_id': accountId,
+      'name': name,
+      'type': type,
+      'amount': amount,
+      'start': start.toIso8601String(),
+      'months': months,
+    };
+  }
+
+  factory Commitment.fromMap(Map<String, Object?> map) {
+    return Commitment(
+      id: map['id'] as int?,
+      accountId: map['account_id'] as int,
+      name: map['name'] as String,
+      type: map['type'] as String,
+      amount: (map['amount'] as num).toDouble(),
+      start: DateTime.parse(map['start'] as String),
+      months: map['months'] as int?,
+    );
+  }
 
   int _index(int year, int month) =>
       (year - start.year) * 12 + (month - start.month);

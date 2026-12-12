@@ -8,11 +8,11 @@ class ProfileTab extends StatelessWidget {
   const ProfileTab({super.key});
 
   void _logout(BuildContext context) {
+    AppState.instance.logout();
     Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
       (route) => false,
     );
-    AppState.instance.logout();
   }
 
   @override
@@ -67,16 +67,23 @@ class ProfileTab extends StatelessWidget {
                     trailing: Text('Malaysian Ringgit (RM)'),
                   ),
                   const Divider(height: 1),
+                  const ListTile(
+                    leading: Icon(Icons.storage, color: AppColors.primary),
+                    title: Text('Data storage'),
+                    trailing: Text('On this device'),
+                  ),
+                  const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.info_outline, color: AppColors.primary),
                     title: const Text('About'),
                     onTap: () => showAboutDialog(
                       context: context,
                       applicationName: 'Student Budget Tracker',
-                      applicationVersion: '1.1.0',
+                      applicationVersion: '2.0.0',
                       children: const [
                         Text('A simple way for students to record income and spending, '
-                            'plan monthly commitments and build better money habits.'),
+                            'plan monthly commitments and build better money habits. '
+                            'Your data is stored on this device using SQLite.'),
                       ],
                     ),
                   ),

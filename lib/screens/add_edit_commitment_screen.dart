@@ -25,6 +25,7 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
   late final TextEditingController _periodCtrl;
   late String _type;
   late _Unit _unit;
+  bool _busy = false;
 
   bool get _editing => widget.existing != null;
 
@@ -36,7 +37,6 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
     _amountCtrl = TextEditingController(text: e == null ? '' : e.amount.toStringAsFixed(2));
     _type = e?.type ?? commitmentTypes.first.name;
 
-    // Work out how the saved period should be shown (months, years or forever).
     var unit = _Unit.months;
     var count = '1';
     if (e != null) {
@@ -72,8 +72,9 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
     return null;
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    setState(() => _busy = true);
     final now = DateTime.now();
     int? months;
     if (_unit != _Unit.forever) {
@@ -81,7 +82,8 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
       months = _unit == _Unit.years ? n * 12 : n;
     }
     final c = Commitment(
-      id: widget.existing?.id ?? AppState.instance.newId(),
+      id: widget.existing?.id,
+      accountId: AppState.instance.accountId,
       name: _nameCtrl.text.trim(),
       type: _type,
       amount: double.parse(_amountCtrl.text.trim()),
@@ -89,11 +91,11 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
       months: months,
     );
     if (_editing) {
-      AppState.instance.updateCommitment(c);
+      await AppState.instance.updateCommitment(c);
     } else {
-      AppState.instance.addCommitment(c);
+      await AppState.instance.addCommitment(c);
     }
-    Navigator.pop(context);
+    if (mounted) Navigator.pop(context);
   }
 
   Future<void> _delete() async {
@@ -109,8 +111,8 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
       ),
     );
     if (ok == true && mounted) {
-      AppState.instance.deleteCommitment(widget.existing!.id);
-      Navigator.pop(context);
+      await AppState.instance.deleteCommitment(widget.existing!.id!);
+      if (mounted) Navigator.pop(context);
     }
   }
 
@@ -206,8 +208,12 @@ class _AddEditCommitmentScreenState extends State<AddEditCommitmentScreen> {
                 ),
                 const SizedBox(height: 28),
                 ElevatedButton(
-                  onPressed: _save,
-                  child: Text(_editing ? 'Save Changes' : 'Add Commitment'),
+                  onPressed: _busy ? null : _save,
+                  child: _busy
+                      ? const SizedBox(
+                          height: 20, width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Text(_editing ? 'Save Changes' : 'Add Commitment'),
                 ),
               ],
             ),

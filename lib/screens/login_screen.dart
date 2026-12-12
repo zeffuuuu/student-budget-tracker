@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/app_state.dart';
 import '../theme.dart';
 import '../utils/validators.dart';
-import 'main_shell.dart';
+import 'app_loading_gate.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -17,18 +17,23 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _hidePass = true;
+  bool _busy = false;
   String? _error;
 
-  void _login() {
+  Future<void> _login() async {
     setState(() => _error = null);
     if (!_formKey.currentState!.validate()) return;
-    final err = AppState.instance.login(_emailCtrl.text, _passCtrl.text);
-    if (err != null) {
-      setState(() => _error = err);
-      return;
+    setState(() => _busy = true);
+    try {
+      await AppState.instance.login(_emailCtrl.text, _passCtrl.text);
+      if (!mounted) return;
+      Navigator.pushReplacement(
+          context, MaterialPageRoute(builder: (_) => const AppLoadingGate()));
+    } on AuthException catch (e) {
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    Navigator.pushReplacement(
-        context, MaterialPageRoute(builder: (_) => const MainShell()));
   }
 
   @override
@@ -99,7 +104,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: const TextStyle(color: AppColors.expense)),
                 ],
                 const SizedBox(height: 24),
-                ElevatedButton(onPressed: _login, child: const Text('Log In')),
+                ElevatedButton(
+                  onPressed: _busy ? null : _login,
+                  child: _busy
+                      ? const SizedBox(
+                          height: 20, width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Text('Log In'),
+                ),
                 const SizedBox(height: 12),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -119,7 +131,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'New here? Register first. Every new account starts empty.',
+                  'Your account and data are saved on this device, so they will '
+                  'still be here the next time you open the app.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                 ),
